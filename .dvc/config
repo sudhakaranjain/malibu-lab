@@ -1,0 +1,7 @@
+[core]
+    remote = origin
+    analytics = false
+['remote "origin"']
+    url = s3://malibu-lab-storage
+    endpointurl = https://sudhakaranjain.s3.hf.co
+    region = us-east-1

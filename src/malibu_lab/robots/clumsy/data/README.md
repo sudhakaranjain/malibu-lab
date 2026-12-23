@@ -22,12 +22,33 @@ make generate EPISODES=500 WORKERS=3 OUT=data/pick_place
 - A failed episode (for example a grasp spoiled by noise) is discarded, and the worker tries its
   next seed. The summary reports episodes saved / attempted.
 - Two FFmpeg "moov atom" lines per episode are LeRobot's encoder talking; they're harmless.
+- The merged dataset also gets two provenance files in `meta/`: `generation.json` (episodes,
+  workers, `seed_start`, saved / attempted, `max_seed_tried`, minutes, git commit) and
+  `generation_config.yaml` (a copy of the YAML used). They travel with the dataset when it is
+  copied to the training machine.
+
+**Held-out seeds for evaluation.** A seed fixes the scene (layout, colours, lighting) and the
+instruction. Every seed up to `max_seed_tried` in `generation.json` was seen while recording, so
+evaluate a trained policy only on seeds above it. Start at 1 000 000 to stay clear of any dataset.
+
+## Checking a dataset: `make inspect-data`
+
+```bash
+make inspect-data OUT=data/pick_place
+```
+
+Prints the episode and frame counts, episode lengths, episodes per task and per target colour,
+per-dimension state and action ranges (with a non-finite count), the share of gripper-closed
+frames, and the 1st/99th percentiles training will normalise with. It also saves
+`outputs/dataset_<name>.png`: 8 random frames, front and wrist side by side, decoded through the
+training data loader. It needs only the `vla` extra, so run it again on the training machine after
+copying the dataset there, to confirm that the copy decodes.
 
 **Speed on this laptop** (i5-1135G7: 4 cores, Intel Iris Xe): about 10 s per episode on one
 worker. Most of each step (27 of 32 ms) is rendering the two cameras on the single integrated
 GPU, which all workers share. So extra workers mostly wait for the GPU: 3 workers are about 1.8×
 faster than one (24 episodes in 2.2 min), and 6 workers are no faster than 3. Hence the default
-`WORKERS=3`, roughly 3.5 min per 100 episodes. A machine with a discrete GPU or more cores scales
+`WORKERS=3`, roughly 9.5 min per 100 episodes (500 episodes took 47 min and 366 MB). A machine with a discrete GPU or more cores scales
 further. A given seed always produces the same episode. With the same `EPISODES`, `WORKERS` and
 `--seed-start`, the whole dataset is reproducible. Changing `WORKERS` changes which seeds are
 retried after failures, and the episode order.

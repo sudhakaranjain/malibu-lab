@@ -15,7 +15,7 @@ export MUJOCO_GL
 .DEFAULT_GOAL := help
 
 .PHONY: help setup sync stubs test test-fast cov lint check \
-        viewer viewer-panda snapshot demo readme-video generate train-smoke tensorboard \
+        viewer viewer-panda snapshot demo readme-video generate inspect-data train-smoke tensorboard \
         clean clean-all
 
 ##@ Help
@@ -75,6 +75,9 @@ readme-video: ## Render the README demo clip (2x2 episodes) to .media/readme/pic
 generate: ## Record EPISODES expert demos into a new LeRobot dataset at OUT (WORKERS processes)
 	uv run python -m malibu_lab.robots.clumsy.data.generate --out $(OUT) --episodes $(EPISODES) \
 		--workers $(WORKERS) --config $(CONFIG)
+
+inspect-data: ## Summarise the dataset at OUT and save a frame contact sheet to outputs/
+	uv run python scripts/inspect_dataset.py --data $(OUT)
 
 ##@ Training
 train-smoke: ## Train a tiny random pi0.5 for 20 CPU steps on OUT (outputs/train/smoke)

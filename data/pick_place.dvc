@@ -1,0 +1,6 @@
+outs:
+- md5: 55521bc8ba2d47155f1e7af5bec2d6c3.dir
+  size: 365853353
+  nfiles: 9
+  hash: md5
+  path: pick_place

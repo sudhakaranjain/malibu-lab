@@ -3,8 +3,9 @@ Generate a LeRobot dataset of expert demonstrations with parallel workers.
 
 Usage: ``python -m malibu_lab.robots.clumsy.data.generate --episodes 500 --out data/pick_place
 --workers 3`` (or ``make generate``). Each worker records its share of episodes into a partial
-dataset under ``<out>.parts/``; the parts are then merged into ``<out>`` and deleted. Requires the
-``vla`` extra.
+dataset under ``<out>.parts/``; the parts are then merged into ``<out>`` and deleted. The merged
+dataset also gets ``meta/generation.json`` (how it was made, including the seeds tried) and
+``meta/generation_config.yaml`` (the configuration used). Requires the ``vla`` extra.
 """
 
 from __future__ import annotations
@@ -15,12 +16,15 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 # SVT-AV1 (the video encoder) prints a banner for every episode; 1 keeps errors only.
 os.environ.setdefault("SVT_LOG", "1")
 
+import json  # noqa: E402
 import multiprocessing  # noqa: E402
 import shutil  # noqa: E402
+import subprocess  # noqa: E402
 import time  # noqa: E402
 from concurrent.futures import ProcessPoolExecutor  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
 from pathlib import Path  # noqa: E402
+from typing import Any  # noqa: E402
 
 import tyro  # noqa: E402
 from lerobot.datasets.aggregate import aggregate_datasets  # noqa: E402
@@ -35,6 +39,8 @@ from malibu_lab.robots.clumsy.randomization import ActionNoise  # noqa: E402
 
 PROGRESS_EVERY = 10
 MAX_ATTEMPTS_PER_EPISODE = 3
+MANIFEST_FILE = "generation.json"
+CONFIG_COPY_FILE = "generation_config.yaml"
 
 
 @dataclass(frozen=True)
@@ -83,11 +89,13 @@ class WorkerResult:
     :ivar root: Directory of its partial dataset.
     :ivar saved: Episodes saved.
     :ivar attempted: Episodes run, including failed ones that were discarded.
+    :ivar last_seed: Seed of the last episode run.
     """
 
     root: Path
     saved: int
     attempted: int
+    last_seed: int
 
 
 def split_episodes(total: int, workers: int) -> list[int]:
@@ -140,12 +148,66 @@ def record_part(job: WorkerJob) -> WorkerResult:
                     print(f"[worker {job.index}] {saved}/{job.episodes} saved", flush=True)
     finally:
         env.close()
-    return WorkerResult(job.root, saved, attempted)
+    return WorkerResult(job.root, saved, attempted, first + (attempted - 1) * stride)
+
+
+def build_manifest(
+    args: GenerateArgs, results: list[WorkerResult], minutes: float, commit: str | None
+) -> dict[str, Any]:
+    """
+    Describe how a dataset was generated.
+
+    ``max_seed_tried`` matters most: evaluation must use seeds above it, so the policy is never
+    scored on a scene it was trained on.
+
+    :param args: The generation arguments.
+    :param results: What each worker recorded.
+    :param minutes: Wall-clock duration of the generation.
+    :param commit: Git commit of the code that generated the data, or ``None`` if unknown.
+
+    :returns: JSON-serialisable manifest.
+    """
+    saved = sum(result.saved for result in results)
+    attempted = sum(result.attempted for result in results)
+    return {
+        "episodes": args.episodes,
+        "workers": args.workers,
+        "seed_start": args.seed_start,
+        "config": str(args.config),
+        "saved": saved,
+        "attempted": attempted,
+        "success_rate": saved / attempted if attempted else None,
+        "max_seed_tried": max((result.last_seed for result in results), default=None),
+        "minutes": round(minutes, 2),
+        "git_commit": commit,
+    }
+
+
+def git_commit() -> str | None:
+    """
+    Return the commit of the source checkout this module runs from.
+
+    :returns: The ``HEAD`` commit hash, or ``None`` outside a git checkout or without git.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).parent,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return result.stdout.strip()
 
 
 def generate(args: GenerateArgs) -> LeRobotDatasetMetadata:
     """
     Record ``args.episodes`` successful episodes in parallel and merge them into one dataset.
+
+    Also writes ``meta/generation.json`` (see :func:`build_manifest`) and a copy of the
+    configuration YAML into the merged dataset.
 
     :param args: Output directory, episode count, workers, config and first seed.
 
@@ -153,6 +215,7 @@ def generate(args: GenerateArgs) -> LeRobotDatasetMetadata:
 
     :raises FileExistsError: If the output directory or its parts directory already exists.
     """
+    start = time.perf_counter()
     out = args.out
     parts_dir = out.with_name(out.name + ".parts")
     for path in (out, parts_dir):
@@ -183,8 +246,10 @@ def generate(args: GenerateArgs) -> LeRobotDatasetMetadata:
     finally:
         shutil.rmtree(parts_dir, ignore_errors=True)
 
-    saved = sum(result.saved for result in results)
-    attempted = sum(result.attempted for result in results)
+    manifest = build_manifest(args, results, (time.perf_counter() - start) / 60, git_commit())
+    (out / "meta" / MANIFEST_FILE).write_text(json.dumps(manifest, indent=2))
+    shutil.copyfile(args.config, out / "meta" / CONFIG_COPY_FILE)
+    saved, attempted = manifest["saved"], manifest["attempted"]
     print(f"{saved} episodes saved out of {attempted} attempted ({saved / attempted:.0%} success)")
     return LeRobotDatasetMetadata(repo_id, root=out)
 

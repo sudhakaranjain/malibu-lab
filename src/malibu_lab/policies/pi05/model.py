@@ -95,7 +95,7 @@ class Pi05Policy(Policy[Pi05Batch]):
         self.backbone.requires_grad_(False)
         self.backbone.eval()
         if dtype is not None:
-            self.backbone.to(dtype)
+            self.backbone.to(dtype)  # pyright: ignore[reportArgumentType]
         self._backbone_frozen = True
 
     def train(self, mode: bool = True) -> Self:
