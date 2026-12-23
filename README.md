@@ -74,3 +74,4 @@ Package code lives in `src/malibu_lab/`.
 - PyTorch
 - Hugging Face `transformers`
 - TensorBoard
+- DVC
